@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
+const compression = require('compression');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const mongoose = require('mongoose');
@@ -14,7 +15,11 @@ const seed = require('./seed');
 const app = express();
 app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || true }));
+app.use(compression());
+// Production serves the site and API from one origin, so CORS is only needed in dev
+// (or when CLIENT_ORIGIN is set explicitly).
+if (process.env.CLIENT_ORIGIN) app.use(cors({ origin: process.env.CLIENT_ORIGIN.split(',') }));
+else if (process.env.NODE_ENV !== 'production') app.use(cors());
 app.use(express.json({ limit: '20kb' }));
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false });
@@ -65,15 +70,22 @@ app.post('/api/enquiries', limiter, async (req, res) => {
 
 const dist = path.join(__dirname, '..', 'frontend', 'dist');
 if (fs.existsSync(dist)) {
-  app.use(express.static(dist));
-  app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+  // Vite fingerprints files in /assets, so they can be cached for a year; index.html must stay fresh.
+  app.use('/assets', express.static(path.join(dist, 'assets'), { maxAge: '365d', immutable: true }));
+  app.use(express.static(dist, { maxAge: '1h', index: false }));
+  app.get(/^\/(?!api).*/, (_req, res) => {
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile(path.join(dist, 'index.html'));
+  });
 }
 
 const port = process.env.PORT || 5000;
 app.listen(port, () => console.log(`API on http://localhost:${port}`));
 
+if (!process.env.MONGODB_URI) console.error('MONGODB_URI is not set — the API will run without a database.');
+
 mongoose
-  .connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 8000 })
+  .connect(process.env.MONGODB_URI || '', { serverSelectionTimeoutMS: 8000 })
   .then(async () => {
     console.log('MongoDB connected');
     await seed();
