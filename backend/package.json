@@ -5,7 +5,9 @@
   "main": "index.js",
   "scripts": {
     "dev": "node --watch index.js",
-    "start": "node index.js"
+    "start": "node index.js",
+    "build": "npm install --prefix ../frontend --include=dev && npm run build --prefix ../frontend",
+    "build:prod": "npm install && npm run build"
   },
   "dependencies": {
     "compression": "^1.8.2",
